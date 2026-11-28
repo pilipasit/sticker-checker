@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#111111">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg">
+<title>Sticker Checker</title>
+<style>
+:root{--bg:#111;--fg:#f2f2f2;--muted:#9a9a9a;--card:#1d1d1d;--line:#333;--have:#1fbf5a;--new:#e5484d;--maybe:#e8a33d}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--fg);font:15px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+button,select,input{font:inherit}
+.btn{background:#2a2a2a;color:var(--fg);border:1px solid var(--line);border-radius:10px;padding:10px 14px}
+.btn.primary{background:#fff;color:#000;border-color:#fff;font-weight:600}
+.btn:active{transform:scale(.97)}
+#app{display:flex;flex-direction:column;height:100%}
+#stage{position:relative;flex:1;overflow:hidden;background:#000}
+video{width:100%;height:100%;object-fit:cover;display:block}
+#frame{position:absolute;left:50%;top:50%;width:min(78vw,62vh);aspect-ratio:1;transform:translate(-50%,-50%);border:4px solid rgba(255,255,255,.7);border-radius:18px;transition:border-color .15s,box-shadow .15s}
+#frame.have{border-color:var(--have);box-shadow:0 0 0 9999px rgba(31,191,90,.18)}
+#frame.new{border-color:var(--new);box-shadow:0 0 0 9999px rgba(229,72,77,.18)}
+#frame.maybe{border-color:var(--maybe)}
+#verdict{position:absolute;left:0;right:0;top:calc(env(safe-area-inset-top) + 12px);text-align:center;pointer-events:none}
+#verdict b{display:inline-block;padding:8px 18px;border-radius:999px;font-size:22px;letter-spacing:.5px;background:rgba(0,0,0,.6)}
+#verdict b.have{background:var(--have);color:#000}
+#verdict b.new{background:var(--new)}
+#verdict b.maybe{background:var(--maybe);color:#000}
+#match{position:absolute;left:12px;bottom:12px;display:none;align-items:center;gap:10px;background:rgba(0,0,0,.7);padding:6px 10px 6px 6px;border-radius:12px;max-width:calc(100% - 24px)}
+#match img{width:56px;height:56px;object-fit:cover;border-radius:8px}
+#match small{color:var(--muted)}
+#bar{display:flex;gap:8px;padding:10px 12px calc(10px + env(safe-area-inset-bottom));background:#000;flex-wrap:wrap;align-items:center}
+#bar .grow{flex:1}
+#status{color:var(--muted);font-size:13px;padding:0 12px 6px;background:#000}
+#start{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;padding:24px}
+#panel{position:fixed;inset:0;background:var(--bg);overflow:auto;display:none;padding:16px 16px 40px}
+#panel h2{margin:4px 0 12px}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+#grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px;margin-top:14px}
+.item{position:relative;background:var(--card);border-radius:10px;overflow:hidden}
+.item img{width:100%;aspect-ratio:1;object-fit:cover;display:block}
+.item span{display:block;font-size:12px;padding:4px 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.item button{position:absolute;top:4px;right:4px;background:rgba(0,0,0,.7);color:#fff;border:0;border-radius:8px;width:28px;height:28px}
+label.sl{display:block;margin:14px 0 4px;color:var(--muted)}
+input[type=range]{width:100%}
+.hint{color:var(--muted);font-size:13px}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="stage">
+    <video id="video" playsinline muted></video>
+    <div id="frame"></div>
+    <div id="verdict"><b id="vtext">Loading…</b></div>
+    <div id="match"><img id="mimg" alt=""><div><div id="mname"></div><small id="mscore"></small></div></div>
+    <div id="start">
+      <h1 style="margin:0">Sticker Checker</h1>
+      <p class="hint">Point the camera at a sticker set. Green = already in the collection, red = new.</p>
+      <button class="btn primary" id="startBtn">Start camera</button>
+    </div>
+  </div>
+  <div id="status">Loading recognition model…</div>
+  <div id="bar">
+    <button class="btn" id="addLive" title="Add what the camera sees">+ Add this</button>
+    <button class="btn" id="pause">Pause</button>
+    <span class="grow"></span>
+    <button class="btn" id="openPanel">Collection (<span id="count">0</span>)</button>
+  </div>
+</div>
+
+<div id="panel">
+  <div class="row" style="justify-content:space-between;align-items:center">
+    <h2>Collection</h2>
+    <button class="btn primary" id="closePanel">Back to camera</button>
+  </div>
+  <p class="hint">Add photos of sets you already have. A photo may show several sets — each part of the photo is checked too, but one set per photo works best.</p>
+  <div class="row">
+    <label class="btn primary">Add photos<input id="files" type="file" accept="image/*" multiple hidden></label>
+    <button class="btn" id="exportBtn">Export backup</button>
+    <label class="btn">Import backup<input id="importFile" type="file" accept=".json,application/json" hidden></label>
+    <button class="btn" id="clearBtn">Delete all</button>
+  </div>
+  <label class="sl">Match strictness: <b id="thVal"></b></label>
+  <input id="th" type="range" min="0.60" max="0.95" step="0.01">
+  <p class="hint">Higher = fewer false "HAVE". If a set you own shows red, lower it; if new sets show green, raise it.</p>
+  <div id="progress" class="hint"></div>
+  <div id="grid"></div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/tensorflow/4.22.0/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/mobilenet@2.1.1/dist/mobilenet.min.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const video = $('video'), frame = $('frame'), vtext = $('vtext');
+let model = null, items = [], running = false, paused = false, stream = null;
+let threshold = parseFloat(localStorageGet('th') || '0.80');
+const history = [];
+
+function localStorageGet(k){try{return localStorage.getItem(k)}catch(e){return null}}
+function localStorageSet(k,v){try{localStorage.setItem(k,v)}catch(e){}}
+
+// ---------- IndexedDB ----------
+let dbp = new Promise((res, rej) => {
+  const r = indexedDB.open('sticker-checker', 1);
+  r.onupgradeneeded = () => r.result.createObjectStore('items', {keyPath: 'id'});
+  r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+});
+async function dbAll(){const db=await dbp;return new Promise(r=>{const q=db.transaction('items').objectStore('items').getAll();q.onsuccess=()=>r(q.result)})}
+async function dbPut(it){const db=await dbp;return new Promise(r=>{const t=db.transaction('items','readwrite');t.objectStore('items').put(it);t.oncomplete=r})}
+async function dbDel(id){const db=await dbp;return new Promise(r=>{const t=db.transaction('items','readwrite');t.objectStore('items').delete(id);t.oncomplete=r})}
+async function dbClear(){const db=await dbp;return new Promise(r=>{const t=db.transaction('items','readwrite');t.objectStore('items').clear();t.oncomplete=r})}
+
+// ---------- embeddings ----------
+const work = document.createElement('canvas'); work.width = work.height = 224;
+const wctx = work.getContext('2d', {willReadFrequently: true});
+
+function embedRegion(src, sx, sy, sw, sh){
+  wctx.drawImage(src, sx, sy, sw, sh, 0, 0, 224, 224);
+  return tf.tidy(() => {
+    const e = model.infer(work, true).flatten();
+    return e.div(e.norm());
+  }).dataSync().slice();
+}
+// whole image + overlapping 2x2 and 3x3 tiles, so a set inside a group photo can still match
+function embedImage(img, levels = [2, 3]){
+  const W = img.naturalWidth || img.videoWidth || img.width, H = img.naturalHeight || img.videoHeight || img.height;
+  const out = [];
+  const s0 = Math.min(W, H);
+  out.push(embedRegion(img, (W-s0)/2, (H-s0)/2, s0, s0));
+  if (W/H > 1.3 || H/W > 1.3) out.push(embedRegion(img, 0, 0, W, H));
+  for (const n of levels) {
+    const s = Math.min(W, H) / n * 1.25;
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+      const cx = W*(i+0.5)/n, cy = H*(j+0.5)/n;
+      const sx = Math.max(0, Math.min(W-s, cx-s/2)), sy = Math.max(0, Math.min(H-s, cy-s/2));
+      out.push(embedRegion(img, sx, sy, Math.min(s, W), Math.min(s, H)));
+    }
+  }
+  return out;
+}
+function dot(a, b){let s=0;for(let i=0;i<a.length;i++)s+=a[i]*b[i];return s}
+
+function bestMatch(vec){
+  let best = null, bs = -1;
+  for (const it of items) for (const e of it.vecs) { const s = dot(vec, e); if (s > bs) { bs = s; best = it; } }
+  return {item: best, score: bs};
+}
+
+// ---------- camera loop ----------
+async function startCamera(){
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({video: {facingMode: {ideal: 'environment'}, width: {ideal: 1280}, height: {ideal: 1280}}, audio: false});
+    video.srcObject = stream; await video.play();
+    $('start').style.display = 'none';
+    running = true; loop();
+  } catch (e) { setStatus('Camera error: ' + e.message + ' (allow camera access and use https)'); }
+}
+function cropFromFrame(){
+  // map the on-screen guide square to video pixels (video is object-fit: cover)
+  const vw = video.videoWidth, vh = video.videoHeight, r = video.getBoundingClientRect(), f = frame.getBoundingClientRect();
+  const scale = Math.max(r.width / vw, r.height / vh);
+  const ox = (r.width - vw*scale)/2, oy = (r.height - vh*scale)/2;
+  return {sx: (f.left - r.left - ox)/scale, sy: (f.top - r.top - oy)/scale, s: f.width/scale};
+}
+let last = 0;
+function loop(t){
+  if (!running) return;
+  requestAnimationFrame(loop);
+  if (paused || !model || !video.videoWidth || (t - last) < 220) return;
+  last = t;
+  if (!items.length) { show('none'); return; }
+  const c = cropFromFrame();
+  const v = embedRegion(video, c.sx, c.sy, c.s, c.s);
+  const m = bestMatch(v);
+  history.push(m.score); if (history.length > 4) history.shift();
+  const avg = history.reduce((a,b)=>a+b,0)/history.length;
+  show(avg >= threshold ? 'have' : avg >= threshold - 0.06 ? 'maybe' : 'new', m, avg);
+}
+function show(state, m, score){
+  frame.className = state === 'none' ? '' : state;
+  vtext.className = state === 'none' ? '' : state;
+  vtext.textContent = {have: '✓ WE HAVE IT', new: '✗ NOT IN COLLECTION', maybe: '? NOT SURE — move closer', none: 'Add collection photos first'}[state];
+  if (m && m.item) {
+    $('match').style.display = 'flex';
+    $('mimg').src = m.item.thumb; $('mname').textContent = m.item.name;
+    $('mscore').textContent = 'closest match · ' + Math.round(score*100) + '%';
+  } else $('match').style.display = 'none';
+}
+function setStatus(s){ $('status').textContent = s; }
+
+// ---------- collection ----------
+function loadImg(src){return new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=rej;i.src=src})}
+function thumbOf(img){
+  const c=document.createElement('canvas'),s=Math.min(img.naturalWidth||img.width,img.naturalHeight||img.height);
+  c.width=c.height=160;const W=img.naturalWidth||img.width,H=img.naturalHeight||img.height;
+  c.getContext('2d').drawImage(img,(W-s)/2,(H-s)/2,s,s,0,0,160,160);return c.toDataURL('image/jpeg',.75);
+}
+async function addImage(img, name){
+  const it = {id: Date.now() + '-' + Math.random().toString(36).slice(2,7), name, thumb: thumbOf(img), vecs: embedImage(img), added: Date.now()};
+  await dbPut({...it, vecs: it.vecs.map(v => Array.from(v))});
+  items.push(it);
+}
+$('files').onchange = async e => {
+  if (!model) return alert('Model still loading, try again in a moment.');
+  const fs = [...e.target.files]; let n = 0;
+  for (const f of fs) {
+    $('progress').textContent = `Processing ${++n}/${fs.length}…`;
+    const url = URL.createObjectURL(f);
+    try { await addImage(await loadImg(url), f.name.replace(/\.[^.]+$/, '')); } catch (err) { console.error(err); }
+    URL.revokeObjectURL(url);
+    await new Promise(r => setTimeout(r));
+  }
+  $('progress').textContent = `Added ${fs.length} photo(s).`; e.target.value = ''; render();
+};
+$('addLive').onclick = async () => {
+  if (!model || !video.videoWidth) return;
+  const c = cropFromFrame(), cv = document.createElement('canvas'); cv.width = cv.height = 512;
+  cv.getContext('2d').drawImage(video, c.sx, c.sy, c.s, c.s, 0, 0, 512, 512);
+  const name = prompt('Name for this set (optional):', 'Set ' + (items.length + 1));
+  if (name === null) return;
+  await addImage(await loadImg(cv.toDataURL('image/jpeg', .85)), name || 'Set ' + (items.length + 1));
+  history.length = 0; render();
+};
+function render(){
+  $('count').textContent = items.length;
+  const g = $('grid'); g.innerHTML = '';
+  for (const it of [...items].reverse()) {
+    const d = document.createElement('div'); d.className = 'item';
+    d.innerHTML = `<img src="${it.thumb}" alt=""><span></span><button title="Delete">✕</button>`;
+    d.querySelector('span').textContent = it.name;
+    d.querySelector('button').onclick = async () => { if (!confirm('Delete "' + it.name + '"?')) return; await dbDel(it.id); items = items.filter(x => x !== it); render(); };
+    g.appendChild(d);
+  }
+  if (model) setStatus(items.length ? `Ready · ${items.length} set(s) in collection` : 'Ready · add collection photos (Collection button) or use "+ Add this"');
+}
+$('exportBtn').onclick = async () => {
+  const data = JSON.stringify({app: 'sticker-checker', v: 1, items: await dbAll()});
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([data], {type: 'application/json'}));
+  a.download = 'sticker-collection-' + new Date().toISOString().slice(0,10) + '.json'; a.click();
+};
+$('importFile').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return;
+  try {
+    const d = JSON.parse(await f.text()); let n = 0;
+    for (const it of d.items || []) { if (items.some(x => x.id === it.id)) continue; await dbPut(it); items.push({...it, vecs: it.vecs.map(v => Float32Array.from(v))}); n++; }
+    alert('Imported ' + n + ' set(s).'); render();
+  } catch (err) { alert('Not a valid backup file.'); }
+  e.target.value = '';
+};
+$('clearBtn').onclick = async () => { if (!confirm('Delete the whole collection on this phone? Export a backup first if unsure.')) return; await dbClear(); items = []; render(); };
+$('openPanel').onclick = () => { $('panel').style.display = 'block'; };
+$('closePanel').onclick = () => { $('panel').style.display = 'none'; history.length = 0; };
+$('pause').onclick = () => { paused = !paused; $('pause').textContent = paused ? 'Resume' : 'Pause'; };
+$('startBtn').onclick = startCamera;
+const th = $('th'); th.value = threshold; $('thVal').textContent = Math.round(threshold*100) + '%';
+th.oninput = () => { threshold = parseFloat(th.value); $('thVal').textContent = Math.round(threshold*100) + '%'; localStorageSet('th', threshold); };
+
+// bundled collection: collection/index.json = ["file1.jpg", ...] (optional)
+async function loadBundled(){
+  try {
+    const r = await fetch('collection/index.json', {cache: 'no-cache'}); if (!r.ok) return;
+    const list = await r.json(); let n = 0;
+    for (const f of list) {
+      const id = 'bundled:' + f; if (items.some(x => x.id === id)) continue;
+      setStatus(`Learning bundled collection ${++n}/${list.length}…`);
+      const img = await loadImg('collection/' + encodeURIComponent(f));
+      const it = {id, name: f.replace(/\.[^.]+$/, ''), thumb: thumbOf(img), vecs: embedImage(img, [2]), added: Date.now()};
+      await dbPut({...it, vecs: it.vecs.map(v => Array.from(v))}); items.push(it);
+      await new Promise(r => setTimeout(r));
+    }
+  } catch (e) {}
+}
+
+(async () => {
+  items = (await dbAll()).map(it => ({...it, vecs: it.vecs.map(v => Float32Array.from(v))}));
+  $('count').textContent = items.length;
+  try {
+    await tf.ready();
+    model = await mobilenet.load({version: 2, alpha: 1.0});
+    tf.tidy(() => model.infer(tf.zeros([224,224,3]), true)); // warm up
+  } catch (e) { setStatus('Could not load the model: ' + e.message); vtext.textContent = 'Model failed'; return; }
+  await loadBundled();
+  vtext.textContent = items.length ? 'Point at a sticker set' : 'Add collection photos first';
+  render();
+})();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script>
+</body>
+</html>
